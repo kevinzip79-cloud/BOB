@@ -13,13 +13,11 @@ from google import genai
 from google.genai import types
 from groq import AsyncGroq
 
-
 def log(msg):
     print(
         f"[{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC] {msg}",
         flush=True,
     )
-
 
 class HealthCheckHandler(BaseHTTPRequestHandler):
 
