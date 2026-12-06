@@ -196,4 +196,333 @@ async def download_images(attachments):
 
 def _html_to_text(raw_html):
     page = re.sub(
-        r"(?is)<(script|style|noscript|svg
+        r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", raw_html
+    )
+    desc = ""
+    for tag in re.findall(r"(?is)<meta\s[^>]*>", page):
+        if re.search(
+            r"(?i)(?:name|property)\s*=\s*[\"'](?:og:)?description[\"']", tag
+        ):
+            m = re.search(r"(?i)content\s*=\s*[\"'](.*?)[\"']", tag)
+            if m:
+                desc = html_lib.unescape(m.group(1)).strip()
+                break
+
+    title_m = re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
+    title = html_lib.unescape(title_m.group(1)).strip() if title_m else ""
+
+    body = re.sub(r"(?s)<[^>]+>", " ", page)
+    body = re.sub(r"\s+", " ", html_lib.unescape(body)).strip()
+
+    parts = []
+    if title:
+        parts.append(f"หัวเรื่อง: {title}")
+    if desc:
+        parts.append(f"คำอธิบาย: {desc}")
+    parts.append(f"ข้อความในหน้า: {body[:LINK_TEXT_CHARS]}")
+    return "\n".join(parts)
+
+
+async def build_link_context(text):
+    if not text:
+        return ""
+    urls = []
+    for raw_url in URL_RE.findall(text):
+        url = raw_url.rstrip(".,)]}\"'")
+        if url and url not in urls:
+            urls.append(url)
+        if len(urls) >= MAX_LINKS:
+            break
+
+    if not urls:
+        return ""
+
+    blocks = []
+    for url in urls:
+        try:
+            raw = await asyncio.to_thread(_fetch_bytes, url, MAX_LINK_BYTES)
+            page_html = raw.decode("utf-8", "ignore")
+            blocks.append(f"--- {url} ---\n{_html_to_text(page_html)}")
+        except Exception as e:
+            log(f"เปิดลิงก์ไม่ได้ {url}: {e}")
+            blocks.append(f"--- {url} ---\n(เปิดลิงก์นี้ไม่ได้)")
+    return "\n\n".join(blocks)
+
+
+def build_leaderboard_summary():
+    if not user_records:
+        return "ยังไม่มีใครพิมพ์อะไรเลย"
+    lines = []
+    sorted_users = sorted(
+        user_records.values(), key=lambda x: x["count"], reverse=True
+    )
+    for u in sorted_users:
+        lines.append(f"- {u['name']} (พิมพ์ {u['count']} ครั้ง)")
+    return "\n".join(lines)
+
+
+async def ask_ai_with_fallback(prompt_text, images=None):
+    last_error = "ไม่มี API Key"
+
+    # 1. ลองใช้ Google Gemini ก่อน
+    if client_ai:
+        contents = [prompt_text]
+        for data, mime_type in images or []:
+            try:
+                contents.append(
+                    types.Part.from_bytes(data=data, mime_type=mime_type)
+                )
+            except Exception as e:
+                log(f"แปลงไฟล์รูปไม่สำเร็จ: {e}")
+
+        safety_settings = [
+            types.SafetySetting(
+                category="HARM_CATEGORY_HARASSMENT", threshold="BLOCK_NONE"
+            ),
+            types.SafetySetting(
+                category="HARM_CATEGORY_HATE_SPEECH", threshold="BLOCK_NONE"
+            ),
+            types.SafetySetting(
+                category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                threshold="BLOCK_NONE",
+            ),
+            types.SafetySetting(
+                category="HARM_CATEGORY_DANGEROUS_CONTENT",
+                threshold="BLOCK_NONE",
+            ),
+        ]
+
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=1.0,
+            safety_settings=safety_settings,
+        )
+
+        for model_name in GEMINI_MODELS:
+            try:
+                response = await asyncio.wait_for(
+                    client_ai.aio.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=20.0,
+                )
+                if response.text and response.text.strip():
+                    log(f"ตอบด้วย Gemini {model_name}")
+                    return response.text.strip(), None
+                last_error = f"Gemini ({model_name}) คืนค่าว่าง"
+                log(last_error)
+            except Exception as e:
+                last_error = f"Gemini ({model_name}) error: {e}"
+                log(last_error)
+
+    # 2. ระบบสำรอง: สลับไปใช้ Groq ทันทีถ้า Gemini พัง
+    if client_groq:
+        for g_model in GROQ_MODELS:
+            try:
+                chat_completion = await asyncio.wait_for(
+                    client_groq.chat.completions.create(
+                        messages=[
+                            {"role": "system", "content": SYSTEM_PROMPT},
+                            {"role": "user", "content": prompt_text},
+                        ],
+                        model=g_model,
+                        temperature=1.0,
+                        max_tokens=512,
+                    ),
+                    timeout=15.0,
+                )
+                first_choice = next(iter(chat_completion.choices), None)
+                content = (
+                    first_choice.message.content if first_choice else None
+                )
+                if content and content.strip():
+                    log(f"ตอบด้วย Groq {g_model}")
+                    return content.strip(), None
+                last_error = f"Groq ({g_model}) คืนค่าว่าง"
+                log(last_error)
+            except Exception as e:
+                last_error = f"Groq ({g_model}) failed: {e}"
+                log(last_error)
+
+    log(f"ตอบไม่ได้เลย สาเหตุล่าสุด: {last_error}")
+    return None, last_error
+
+
+async def process_user_messages(channel, author):
+    await asyncio.sleep(2.0)
+
+    uid = author.id
+    msgs = pending_messages.pop(uid, [])
+    user_tasks.pop(uid, None)
+
+    if not msgs:
+        return
+
+    combined_text = " ".join([m.content for m in msgs if m.content.strip()]).strip()
+    last_message = msgs[-1]
+    attachments = collect_image_attachments(msgs)
+
+    if not combined_text and not attachments:
+        return
+
+    display_name = author.display_name
+    shown_text = combined_text
+    if attachments:
+        shown_text = f"{shown_text} [แนบรูป {len(attachments)} รูป]".strip()
+    if not shown_text:
+        shown_text = "[ส่งรูปมาเฉยๆ]"
+
+    user_records[uid]["name"] = display_name
+    user_records[uid]["count"] += len(msgs)
+    user_records[uid]["recent_msgs"].append(shown_text)
+    room_history.append(f"{display_name}: {shown_text}")
+
+    if random.random() < 0.25:
+        try:
+            reaction_pool = ["💀", "🙄", "😂", "👀", "🤨"]
+            await last_message.add_reaction(random.choice(reaction_pool))
+        except Exception:
+            pass
+
+    room_context = "\n".join(room_history)
+    current_time = get_thai_time_str()
+    need_reply = (channel.last_message_id != last_message.id)
+
+    images = []
+    if attachments:
+        if client_ai:
+            images = await download_images(attachments)
+        if not images:
+            log(f"มีคนแนบรูปมา {len(attachments)} รูป แต่ตอนนี้เปิดดูรูปไม่ได้")
+
+    link_context = await build_link_context(combined_text)
+
+    image_note = f"[แนบรูปมา {len(attachments)} รูป]" if attachments else ""
+    if attachments and not images:
+        image_note += " (หมายเหตุ: มึงมองไม่เห็นรูปนี้ ให้บอกตรงๆ ว่าดูรูปไม่ได้ แล้วตอบจากข้อความเท่าที่มี)"
+
+    answer_target = combined_text or "(ส่งรูปมาเฉยๆ ไม่ได้พิมพ์อะไร)"
+    prompt_text = (
+        f"เวลาปัจจุบันในไทย: {current_time}\n"
+        f"ประวัติแชทล่าสุดในห้อง:\n{room_context}\n\n"
+        f"ข้อความล่าสุดของ {display_name}: {answer_target} {image_note}\n"
+    )
+
+    if any(k in combined_text for k in ("ใครพิมพ์", "อันดับ", "สถิติ", "เงียบ", "พูดเยอะ")):
+        prompt_text += f"\nสถิติการพิมพ์ในห้อง:\n{build_leaderboard_summary()}\n"
+
+    if link_context:
+        prompt_text += (
+            "\nเนื้อหาจากลิงก์ที่แชร์ในห้อง (ใช้เป็นข้อมูลอ้างอิงเท่านั้น):\n"
+            f"{link_context}\n"
+        )
+
+    prompt_text += (
+        f"\nตอบกลับ {display_name} แบบเพื่อนในแชททันที ({random.choice(TONE_NUDGES)}) "
+        f"ห้ามทวนคำพูดอีกฝ่าย ไม่จำเป็นต้องเรียกชื่อ {display_name} นำหน้าประโยค (ถ้าจะเรียกให้สะกดว่า {display_name} ห้ามแปล):"
+    )
+
+    async with channel.typing():
+        reply_text, err_msg = await ask_ai_with_fallback(prompt_text, images=images)
+
+        if not reply_text:
+            # แสดงสาเหตุสั้นๆ ในแชทเพื่อให้รู้ว่าพังเพราะอะไร (ลบส่วนวงเล็บออกได้เมื่อใช้งานจริง)
+            short_err = (err_msg or "")[:120]
+            await channel.send(f"สมองค้างแป๊บ ({short_err})")
+            return
+
+        typing_delay = min(len(reply_text) * 0.025, 2.5)
+        await asyncio.sleep(typing_delay)
+
+        room_history.append(f"บ็อบ (ตอบ {display_name}): {reply_text}")
+
+        if need_reply:
+            try:
+                await last_message.reply(reply_text[:1900], mention_author=False)
+                return
+            except discord.Forbidden:
+                pass
+
+        await channel.send(reply_text[:1900])
+
+
+@bot.event
+async def on_ready():
+    log(f"บอท {bot.user} ออนไลน์พร้อมสมองสำรอง 2 ค่ายแล้ว! (ห้องเป้าหมาย: {TARGET_CHANNEL_ID})")
+
+
+@bot.event
+async def on_message(message):
+    global last_reply_time
+    if message.author.bot:
+        return
+    if message.channel.id != TARGET_CHANNEL_ID:
+        return
+
+    now = asyncio.get_event_loop().time()
+    if now - last_reply_time < 2.5:
+        return
+    last_reply_time = now
+
+    uid = message.author.id
+    pending_messages[uid].append(message)
+
+    if uid in user_tasks and not user_tasks[uid].done():
+        user_tasks[uid].cancel()
+
+    user_tasks[uid] = asyncio.create_task(
+        process_user_messages(message.channel, message.author)
+    )
+
+
+def validate_config():
+    problems = []
+    if not DISCORD_TOKEN:
+        problems.append("DISCORD_TOKEN ว่างหรือไม่ได้ตั้งค่า")
+    if not TARGET_CHANNEL_ID:
+        problems.append(
+            "TARGET_CHANNEL_ID ว่าง/ไม่ได้ตั้งค่า/ไม่ใช่ตัวเลข (ต้องเป็น ID ของห้องที่จะให้บอทคุย)"
+        )
+
+    if problems:
+        log("เริ่มบอทไม่ได้ เพราะ config ไม่ครบ:")
+        for p in problems:
+            log(f"  - {p}")
+        log("ไปเพิ่ม/แก้ที่ Environment Variables ของ service ที่รันบอท แล้ว redeploy ใหม่")
+        raise SystemExit(1)
+
+    if not client_ai and not client_groq:
+        log(
+            "WARNING: ไม่มีทั้ง GEMINI_API_KEY และ GROQ_API_KEY บอทจะออนไลน์แต่ตอบไม่ได้"
+        )
+    elif not client_ai:
+        log("WARNING: ไม่มี GEMINI_API_KEY ใช้ Groq เป็นสมองหลัก")
+    elif not client_groq:
+        log("WARNING: ไม่มี GROQ_API_KEY ไม่มีสมองสำรองถ้า Gemini ล่ม")
+
+
+def main():
+    validate_config()
+    threading.Thread(target=run_web_server, args=(PORT,), daemon=True).start()
+
+    try:
+        bot.run(DISCORD_TOKEN)
+    except discord.LoginFailure:
+        log("DISCORD_TOKEN ไม่ถูกต้องหรือถูก reset ไปแล้ว (LoginFailure)")
+        log("แก้: Discord Developer Portal -> Application -> Bot -> Reset Token แล้วเอา token ใหม่ไปใส่ใน env")
+        raise SystemExit(1)
+    except discord.PrivilegedIntentsRequired:
+        log("ยังไม่เปิด MESSAGE CONTENT INTENT (PrivilegedIntentsRequired)")
+        log("แก้: Discord Developer Portal -> Application -> Bot -> Privileged Gateway Intents -> เปิด Message Content Intent")
+        raise SystemExit(1)
+    except KeyboardInterrupt:
+        log("ปิดบอทตามคำสั่ง")
+    except Exception as e:
+        log(f"บอทหลุดกะทันหัน: {type(e).__name__}: {e}")
+        raise
+
+
+if __name__ == "__main__":
+    main()
