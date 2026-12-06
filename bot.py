@@ -10,6 +10,9 @@ from google import genai
 from google.genai import types
 from groq import AsyncGroq
 
+def log(msg):
+    print(f"[{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC] {msg}", flush=True)
+
 class HealthCheckHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -23,17 +26,26 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
-def run_web_server():
-    port = int(os.environ.get("PORT", 8080))
+def run_web_server(port):
     server = HTTPServer(("0.0.0.0", port), HealthCheckHandler)
+    log(f"Health check server listening on 0.0.0.0:{port}")
     server.serve_forever()
 
-threading.Thread(target=run_web_server, daemon=True).start()
+def get_int_env(name, default):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        log(f"WARNING: {name}={raw!r} ไม่ใช่ตัวเลข ใช้ค่า default {default} แทน")
+        return default
 
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-TARGET_CHANNEL_ID = int(os.environ.get("TARGET_CHANNEL_ID", "0").strip())
+TARGET_CHANNEL_ID = get_int_env("TARGET_CHANNEL_ID", 0)
+PORT = get_int_env("PORT", 8080)
 
 client_ai = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 client_groq = AsyncGroq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
@@ -107,15 +119,15 @@ async def ask_ai_with_fallback(prompt_text):
                 if response.text and response.text.strip():
                     return response.text.strip()
             except asyncio.TimeoutError:
-                print(f"Gemini {model_name} timed out after 25s", flush=True)
+                log(f"Gemini {model_name} timed out after 25s")
                 continue
             except Exception as e:
-                print(f"Gemini {model_name} error: {e}", flush=True)
+                log(f"Gemini {model_name} error: {e}")
                 continue
 
-    # 2. สลับไปใช้ Groq รุ่นใหม่เมื่อ Gemini ค้าง
+    # 2. สลับไปใช้ Groq เมื่อ Gemini ค้าง (รุ่นที่ยังเปิดให้ใช้บน free/developer tier)
     if client_groq:
-        groq_models = ["meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.1-8b-instant"]
+        groq_models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
         for g_model in groq_models:
             try:
                 chat_completion = await asyncio.wait_for(
@@ -126,7 +138,7 @@ async def ask_ai_with_fallback(prompt_text):
                         ],
                         model=g_model,
                         temperature=0.85,
-                        max_tokens=600,
+                        max_tokens=1024,
                     ),
                     timeout=15.0
                 )
@@ -134,7 +146,7 @@ async def ask_ai_with_fallback(prompt_text):
                 if first_choice and first_choice.message.content:
                     return first_choice.message.content.strip()
             except Exception as e:
-                print(f"Groq {g_model} failed: {e}", flush=True)
+                log(f"Groq {g_model} failed: {e}")
                 continue
 
     return None
@@ -203,7 +215,7 @@ async def process_user_messages(channel, author):
 
 @bot.event
 async def on_ready():
-    print(f'บอท {bot.user} ออนไลน์พร้อมสมองสำรอง 2 ค่ายแล้ว!', flush=True)
+    log(f'บอท {bot.user} ออนไลน์พร้อมสมองสำรอง 2 ค่ายแล้ว! (ห้องเป้าหมาย: {TARGET_CHANNEL_ID})')
 
 @bot.event
 async def on_message(message):
@@ -220,4 +232,46 @@ async def on_message(message):
 
     user_tasks[uid] = asyncio.create_task(process_user_messages(message.channel, message.author))
 
-bot.run(DISCORD_TOKEN)
+def validate_config():
+    problems = []
+    if not DISCORD_TOKEN:
+        problems.append("DISCORD_TOKEN ว่างหรือไม่ได้ตั้งค่า")
+    if not TARGET_CHANNEL_ID:
+        problems.append("TARGET_CHANNEL_ID ว่าง/ไม่ได้ตั้งค่า/ไม่ใช่ตัวเลข (ต้องเป็น ID ของห้องที่จะให้บอทคุย)")
+
+    if problems:
+        log("เริ่มบอทไม่ได้ เพราะ config ไม่ครบ:")
+        for p in problems:
+            log(f"  - {p}")
+        log("ไปเพิ่ม/แก้ที่ Environment Variables ของ service ที่รันบอท แล้ว redeploy ใหม่")
+        raise SystemExit(1)
+
+    if not client_ai and not client_groq:
+        log("WARNING: ไม่มีทั้ง GEMINI_API_KEY และ GROQ_API_KEY บอทจะออนไลน์แต่ตอบไม่ได้ (จะตอบแค่ 'สมองค้างแป๊บ')")
+    elif not client_ai:
+        log("WARNING: ไม่มี GEMINI_API_KEY ใช้ Groq เป็นสมองหลัก")
+    elif not client_groq:
+        log("WARNING: ไม่มี GROQ_API_KEY ไม่มีสมองสำรองถ้า Gemini ล่ม")
+
+def main():
+    validate_config()
+    threading.Thread(target=run_web_server, args=(PORT,), daemon=True).start()
+
+    try:
+        bot.run(DISCORD_TOKEN)
+    except discord.LoginFailure:
+        log("DISCORD_TOKEN ไม่ถูกต้องหรือถูก reset ไปแล้ว (LoginFailure)")
+        log("แก้: Discord Developer Portal -> Application -> Bot -> Reset Token แล้วเอา token ใหม่ไปใส่ใน env")
+        raise SystemExit(1)
+    except discord.PrivilegedIntentsRequired:
+        log("ยังไม่เปิด MESSAGE CONTENT INTENT (PrivilegedIntentsRequired)")
+        log("แก้: Discord Developer Portal -> Application -> Bot -> Privileged Gateway Intents -> เปิด Message Content Intent")
+        raise SystemExit(1)
+    except KeyboardInterrupt:
+        log("ปิดบอทตามคำสั่ง")
+    except Exception as e:
+        log(f"บอทหลุดกะทันหัน: {type(e).__name__}: {e}")
+        raise
+
+if __name__ == "__main__":
+    main()
