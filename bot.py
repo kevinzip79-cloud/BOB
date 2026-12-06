@@ -72,8 +72,10 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 TARGET_CHANNEL_ID = get_int_env("TARGET_CHANNEL_ID", 0)
 PORT = get_int_env("PORT", 8080)
-# โอกาสที่บอทจะแทรกคุยเอง (ในห้อง TARGET_CHANNEL_ID) เวลาไม่มีใครเรียก 0.0 - 1.0
-REPLY_CHANCE = min(max(get_float_env("REPLY_CHANCE", 0.5), 0.0), 1.0)
+# โอกาสที่บอทจะตอบข้อความในห้อง TARGET_CHANNEL_ID ที่ไม่ได้เรียกชื่อ 0.0 - 1.0 (ค่าเริ่มต้น 1 = ตอบทุกข้อความ)
+REPLY_CHANCE = min(max(get_float_env("REPLY_CHANCE", 1.0), 0.0), 1.0)
+# ถ้าเพื่อนพิมพ์รัวหลายข้อความติดกัน รอกี่วินาทีก่อนตอบ (ตอบครั้งเดียวรวมทั้งชุด)
+DEBOUNCE_SECONDS = get_float_env("DEBOUNCE_SECONDS", 1.5)
 HISTORY_LEN = get_int_env("HISTORY_LEN", 15)
 AI_TIMEOUT = get_float_env("AI_TIMEOUT", 25.0)
 
@@ -137,6 +139,7 @@ DEAD_MODELS = set()  # โมเดลที่ไม่มีอยู่จร
 history = defaultdict(lambda: deque(maxlen=HISTORY_LEN))
 channel_locks = defaultdict(asyncio.Lock)
 last_fallback_at = {}
+latest_msg = {}  # channel_id -> id ข้อความล่าสุดที่เพื่อนส่ง
 
 
 async def call_gemini(model, turns):
@@ -327,29 +330,32 @@ async def handle_message(message):
     history[cid].append((author, text[:300], False))
 
     if not addressed and random.random() > REPLY_CHANCE:
+        log(f"ข้ามข้อความของ {author} (สุ่มไม่ตอบ, REPLY_CHANCE={REPLY_CHANCE})")
+        return
+    latest_msg[cid] = message.id
+
+    # พิมพ์รัวหลายข้อความ: รอสักครู่ ถ้ามีข้อความใหม่กว่า ให้ข้อความล่าสุดเป็นตัวตอบ
+    await asyncio.sleep(DEBOUNCE_SECONDS)
+    if latest_msg.get(cid) != message.id:
         return
 
-    lock = channel_locks[cid]
-    if lock.locked() and not addressed:
-        return
-
-    async with lock:
+    async with channel_locks[cid]:
+        if latest_msg.get(cid) != message.id:
+            return
         turns = build_turns(cid)
         if turns is None:
+            log("ข้าม: ประวัติแชทจบด้วยคำพูดของบอทเอง")
             return
         async with message.channel.typing():
             raw = await generate_reply(turns)
 
-        if not raw:
+        parts = split_messages(clean_reply(raw, {a for a, _, b in history[cid] if not b})) if raw else []
+        if not parts:
+            log("ไม่ได้คำตอบจาก AI (ทุกโมเดลล้มเหลว/ถูกพัก หรือคำตอบว่างเปล่าหลังล้างข้อความ)")
             now = time.monotonic()
-            if addressed and now - last_fallback_at.get(cid, 0) > 60:
+            if now - last_fallback_at.get(cid, 0) > 60:
                 last_fallback_at[cid] = now
                 await safe_send(message, random.choice(FALLBACK_LINES), reply=True)
-            return
-
-        names = {a for a, _, is_bot in history[cid] if not is_bot}
-        parts = split_messages(clean_reply(raw, names))
-        if not parts:
             return
 
         for i, part in enumerate(parts):
