@@ -117,6 +117,7 @@ async def ask_ai_with_fallback(prompt_text):
                     timeout=25.0
                 )
                 if response.text and response.text.strip():
+                    log(f"ตอบด้วย Gemini {model_name}")
                     return response.text.strip()
             except asyncio.TimeoutError:
                 log(f"Gemini {model_name} timed out after 25s")
@@ -127,8 +128,11 @@ async def ask_ai_with_fallback(prompt_text):
 
     # 2. สลับไปใช้ Groq เมื่อ Gemini ค้าง (รุ่นที่ยังเปิดให้ใช้บน free/developer tier)
     if client_groq:
-        groq_models = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+        # qwen พูดไทยและใช้คำสแลงได้เป็นธรรมชาติกว่า gpt-oss ซึ่งประโยคเรียบและทำตัวเป็นผู้ช่วยเกินไป
+        groq_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
         for g_model in groq_models:
+            # gpt-oss เป็น reasoning model ถ้าไม่ลด reasoning มันจะคิดเยอะจนคำตอบสั้นและเรียบเกิน
+            extra = {"reasoning_effort": "low"} if g_model.startswith("openai/gpt-oss") else {}
             try:
                 chat_completion = await asyncio.wait_for(
                     client_groq.chat.completions.create(
@@ -139,11 +143,13 @@ async def ask_ai_with_fallback(prompt_text):
                         model=g_model,
                         temperature=0.85,
                         max_tokens=1024,
+                        **extra,
                     ),
                     timeout=15.0
                 )
                 first_choice = next(iter(chat_completion.choices), None)
                 if first_choice and first_choice.message.content:
+                    log(f"ตอบด้วย Groq {g_model}")
                     return first_choice.message.content.strip()
             except Exception as e:
                 log(f"Groq {g_model} failed: {e}")
