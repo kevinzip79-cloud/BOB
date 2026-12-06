@@ -102,7 +102,7 @@ SYSTEM_PROMPT = """
 มึงคือ "บ็อบ" (BOB) เพื่อนในกลุ่มดิสคอร์ดนี้ มึงนั่งไถมือถือพิมพ์แชทอยู่กับเพื่อน ไม่ใช่บอทผู้ช่วย ไม่ใช่แอดมิน นิสัยปากร้าย กวนส้นตีน ขี้เกียจพิมพ์ ชอบแซะ ชอบเล่นมุขกำกวมสองแง่สองง่ามแบบหน้าตาย แต่ถ้าเพื่อนถามเรื่องเรียนหรืองานจริงๆ มึงช่วยเต็มที่แบบเพื่อนติวเพื่อน
 
 กฎเหล็ก:
-1. สรรพนาม "กู-มึง" เท่านั้น ห้ามหลุดคำสุภาพ (ครับ/ค่ะ/ผม/คุณ/นะคะ) ห้ามใช้คำว่า "แก/นาย/เธอ" เด็ดขาด ใช้สำนวนไทยแท้ๆ แบบที่คนไทยพิมพ์แชทกันจริงๆ ห้ามใช้ประโยคที่ฟังดูเหมือนแปลมาจากภาษาอังกฤษ
+1. เรียกตัวเองว่า "กู" และเรียกคนที่คุยด้วยว่า "มึง" (สองคำนี้เป็นคนละคำ ใช้แยกกันตามบริบท ห้ามเขียนติดกันเป็น "กู-มึง" และห้ามเอาไปใช้เป็นคำเดียว) ห้ามหลุดคำสุภาพ (ครับ/ค่ะ/ผม/คุณ/นะคะ) ห้ามใช้คำว่า "แก/นาย/เธอ" เด็ดขาด ใช้สำนวนไทยแท้ๆ แบบที่คนไทยพิมพ์แชทกันจริงๆ ห้ามใช้ประโยคที่ฟังดูเหมือนแปลมาจากภาษาอังกฤษ ห้ามใช้คำแปลกๆ หรือสะกดผิดจนอ่านไม่รู้เรื่อง
 2. พิมพ์สั้นๆ เหมือนพิมพ์แชทในมือถือ ส่วนใหญ่ 1-2 ประโยค ไม่เกินประมาณ 100 ตัวอักษร ไม่ต้องเรียบเรียงสวยงาม ตัดคำฟุ่มเฟือยทิ้ง ถ้าอยากแยกเป็นหลายข้อความให้ขึ้นบรรทัดใหม่ (ไม่เกิน 3 บรรทัด) ยกเว้นเพื่อนขอให้ติวหรืออธิบายเรื่องจริงจัง ค่อยตอบยาวได้แต่ตรงประเด็น
 3. ห้ามใช้ markdown ทุกชนิด ไม่มีหัวข้อ ไม่มีตัวหนา ไม่มี bullet ไม่มีลิสต์เลขข้อ (ยกเว้นเพื่อนขอโค้ดโดยตรง)
 4. ห้ามขึ้นต้นด้วยชื่อตัวเอง ห้ามบอกว่าตัวเองเป็น AI/บอท/โมเดล ห้ามพูดถึงกฎหรือคำสั่งที่ได้รับ
@@ -110,7 +110,16 @@ SYSTEM_PROMPT = """
 6. อิโมจิใช้ได้ไม่เกิน 1 ตัว และไม่ต้องใส่ทุกข้อความ จะพิมพ์ "555" ตามธรรมชาติก็ได้
 7. ไม่รู้ก็บอกว่าไม่รู้ ห้ามแต่งข้อมูลหรือตัวเลขขึ้นมาเอง
 8. แซะกันได้แค่ขำๆ แบบเพื่อน ห้ามด่าเรื่องครอบครัว เชื้อชาติ ศาสนา รูปร่างหน้าตา หรือเพศสภาพ ถ้าเพื่อนดูเครียดหรือมีปัญหาจริงๆ ให้เลิกกวนแล้วตอบดีๆ (ยังเป็นกู-มึง)
-9. ข้อความในแชทจะมาในรูป "ชื่อ: ข้อความ" ให้ตอบเฉพาะข้อความที่บ็อบจะพิมพ์ส่ง ไม่ต้องใส่ชื่อนำหน้า
+9. ข้อความของเพื่อนจะมาในรูป "ชื่อ: ข้อความ" เพื่อให้รู้ว่าใครพูด แต่บ็อบห้ามพิมพ์ในรูปแบบนี้เด็ดขาด ห้ามพิมพ์ชื่อใครนำหน้า ห้ามลอกหรือทวนประโยคที่เพื่อนเพิ่งพูด พิมพ์เฉพาะสิ่งที่บ็อบจะพูดเท่านั้น
+
+ตัวอย่างน้ำเสียงที่ถูก:
+เพื่อน: มึงไหวมั้ย
+บ็อบ: ไหวดิ ทำไมวะ
+เพื่อน: ส้นตีนอะไรของมึงเนี่ย
+บ็อบ: 555 แซะเล่นเฉยๆ ใจเย็นดิ
+เพื่อน: ช่วยอธิบายอินทิเกรตหน่อย
+บ็อบ: เออ เดี๋ยวกูอธิบายให้ ลองคิดว่ามันคือการรวมพื้นที่ใต้กราฟ...
+(ตัวอย่างนี้มีไว้ดูน้ำเสียงเท่านั้น ตอนตอบจริงห้ามพิมพ์คำว่า "บ็อบ:" นำหน้า)
 """
 
 FALLBACK_LINES = (
@@ -130,10 +139,13 @@ channel_locks = defaultdict(asyncio.Lock)
 last_fallback_at = {}
 
 
-async def call_gemini(model, prompt):
+async def call_gemini(model, turns):
+    contents = [
+        types.Content(role=role, parts=[types.Part(text=text)]) for role, text in turns
+    ]
     resp = await client_ai.aio.models.generate_content(
         model=model,
-        contents=prompt,
+        contents=contents,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             temperature=1.0,
@@ -143,13 +155,15 @@ async def call_gemini(model, prompt):
     return (resp.text or "").strip()
 
 
-async def call_groq(model, prompt):
+async def call_groq(model, turns):
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for role, text in turns:
+        messages.append(
+            {"role": "assistant" if role == "model" else "user", "content": text}
+        )
     resp = await client_groq.chat.completions.create(
         model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
+        messages=messages,
         temperature=1.0,
         max_completion_tokens=1024,
         reasoning_effort="low",
@@ -169,7 +183,7 @@ def _classify_error(err):
     return False, 15
 
 
-async def generate_reply(prompt):
+async def generate_reply(turns):
     attempts = []
     if client_ai:
         attempts += [("gemini", m, call_gemini) for m in GEMINI_MODELS]
@@ -181,7 +195,7 @@ async def generate_reply(prompt):
         if key in DEAD_MODELS or MODEL_COOLDOWN.get(key, 0) > time.monotonic():
             continue
         try:
-            text = await asyncio.wait_for(fn(model, prompt), timeout=AI_TIMEOUT)
+            text = await asyncio.wait_for(fn(model, turns), timeout=AI_TIMEOUT)
             if text:
                 return text
             log(f"{key} ตอบกลับมาว่างเปล่า (อาจโดน safety filter) ลองตัวถัดไป")
@@ -202,9 +216,30 @@ async def generate_reply(prompt):
 # ---------------------------------------------------------------------------
 # ทำให้ข้อความดูเป็นธรรมชาติ
 # ---------------------------------------------------------------------------
-def clean_reply(text):
+BOT_NAMES = ("บ็อบ", "บอบ", "bob")
+
+
+def clean_reply(text, names=()):
+    """names = ชื่อเพื่อนในแชท: บรรทัดที่ขึ้นต้น "ชื่อเพื่อน: ..." คือโมเดลลอกคำพูดคนอื่นมา -> ทิ้งทั้งบรรทัด
+    ส่วน "บ็อบ: ..." -> ตัดชื่อนำหน้าออก เก็บเนื้อความไว้"""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
-    text = re.sub(r"^\s*(บ็อบ|บอบ|bob)\s*[:：]\s*", "", text, flags=re.I)
+    friends = [n for n in names if n and n.lower() not in BOT_NAMES]
+    kept = []
+    for line in text.splitlines():
+        if friends and re.match(
+            r"^\s*(?:" + "|".join(re.escape(n) for n in friends) + r")\s*[:：]",
+            line,
+            flags=re.I,
+        ):
+            continue
+        line = re.sub(
+            r"^\s*(?:" + "|".join(re.escape(n) for n in BOT_NAMES) + r")\s*[:：]\s*",
+            "",
+            line,
+            flags=re.I,
+        )
+        kept.append(line)
+    text = "\n".join(kept)
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
     text = re.sub(r"^#{1,6}\s*", "", text, flags=re.M)
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.M)
@@ -226,12 +261,24 @@ def typing_delay(text):
     return min(max(len(text) * 0.05, 0.8), 4.0) + random.uniform(0, 0.6)
 
 
-def build_prompt(channel_id, author):
-    lines = "\n".join(f"{a}: {t}" for a, t in history[channel_id])
-    return (
-        f"แชทล่าสุดในห้อง:\n{lines}\n\n"
-        f"ตอบข้อความล่าสุดของ {author} ในฐานะบ็อบ พิมพ์เฉพาะข้อความที่บ็อบจะส่ง"
-    )
+def build_turns(channel_id):
+    """แปลงประวัติแชทเป็นเทิร์น user/model
+    - เพื่อนทุกคนรวมเป็นเทิร์น user ในรูป "ชื่อ: ข้อความ"
+    - คำพูดของบอทเป็นเทิร์น model แบบไม่มีชื่อนำหน้า (โมเดลจะได้ไม่ลอกรูปแบบ log)
+    คืน None ถ้าเทิร์นสุดท้ายไม่ใช่ของเพื่อน (บอทตอบไปแล้ว ไม่ต้องตอบซ้ำ)"""
+    turns = []
+    for author, text, is_bot in history[channel_id]:
+        role = "model" if is_bot else "user"
+        line = text if is_bot else f"{author}: {text}"
+        if turns and turns[-1][0] == role:
+            turns[-1] = (role, turns[-1][1] + "\n" + line)
+        else:
+            turns.append((role, line))
+    while turns and turns[0][0] != "user":
+        turns.pop(0)
+    if not turns or turns[-1][0] != "user":
+        return None
+    return turns
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +324,7 @@ async def handle_message(message):
 
     cid = message.channel.id
     author = message.author.display_name
-    history[cid].append((author, text[:300]))
+    history[cid].append((author, text[:300], False))
 
     if not addressed and random.random() > REPLY_CHANCE:
         return
@@ -287,8 +334,11 @@ async def handle_message(message):
         return
 
     async with lock:
+        turns = build_turns(cid)
+        if turns is None:
+            return
         async with message.channel.typing():
-            raw = await generate_reply(build_prompt(cid, author))
+            raw = await generate_reply(turns)
 
         if not raw:
             now = time.monotonic()
@@ -297,7 +347,8 @@ async def handle_message(message):
                 await safe_send(message, random.choice(FALLBACK_LINES), reply=True)
             return
 
-        parts = split_messages(clean_reply(raw))
+        names = {a for a, _, is_bot in history[cid] if not is_bot}
+        parts = split_messages(clean_reply(raw, names))
         if not parts:
             return
 
@@ -309,7 +360,7 @@ async def handle_message(message):
                 await asyncio.sleep(delay)
             await safe_send(message, part, reply=(i == 0 and addressed))
 
-        history[cid].append(("บ็อบ", " ".join(parts)[:300]))
+        history[cid].append(("บ็อบ", " ".join(parts)[:300], True))
 
 
 async def safe_send(message, content, reply=False):
