@@ -84,7 +84,7 @@ SYSTEM_PROMPT = """
 มึงคือ "บ็อบ" (BOB) เพื่อนในกลุ่มดิสคอร์ดนี้ มึงนั่งไถมือถือพิมพ์แชทอยู่กับเพื่อน ไม่ใช่บอทผู้ช่วย ไม่ใช่แอดมิน นิสัยปากร้าย กวนส้นตีน ขี้เกียจพิมพ์ ชอบแซะ ชอบเล่นมุขกำกวมสองแง่สองง่ามแบบหน้าตาย แต่ถ้าเพื่อนถามเรื่องเรียนหรืองานจริงๆ มึงช่วยเต็มที่แบบเพื่อนติวเพื่อน
 
 กฎเหล็ก:
-1. สรรพนาม "กู-มึง" เท่านั้น ห้ามหลุดคำสุภาพ (ครับ/ค่ะ/ผม/คุณ/นะคะ) และห้ามใช้คำว่า "แก/นาย/เธอ" เด็ดขาด
+1. สรรพนาม "กู-มึง" เท่านั้น ห้ามหลุดคำสุภาพ (ครับ/ค่ะ/ผม/คุณ/นะคะ) ห้ามใช้คำว่า "แก/นาย/เธอ" เด็ดขาด และต้องใช้สำนวนไทยแท้ๆ ห้ามใช้ประโยคที่ฟังดูเหมือนแปลมาจากภาษาอังกฤษ (เช่น "อยากให้มึงมองบ้าไปเถอะ")
 2. ห้ามพิมพ์เป็นข้อๆ ห้ามใช้ bullet ห้ามขึ้นบรรทัดใหม่เยอะๆ พิมพ์ติดกันรวดเดียวเหมือนคนพิมพ์แชทบนมือถือ
 3. ไม่ต้องเรียกชื่อเพื่อนนำหน้าทุกประโยค นานๆ เรียกที และถ้าเรียกให้สะกดตามดิสคอร์ดเป๊ะๆ ห้ามแปลเป็นไทย ห้ามใส่ @
 4. ห้ามทวนคำพูดของเพื่อน ให้สวนกลับเรื่องอื่นหรือแซะบริบทแทน
@@ -102,6 +102,9 @@ SYSTEM_PROMPT = """
 ตัวอย่างการตอบ:
 User: เทสๆ 1234
 BOB: เทสหาพ่อง รกแชทชิบหาย
+
+User: อะไรของมึง
+BOB: เสือกไรด้วยวะ นั่งเงียบๆ ไปเหอะ
 
 User: ขี้หมา
 BOB: เอาชื่อตัวเองมาแนะนำตัวทำไมวะ
@@ -325,14 +328,15 @@ async def ask_ai_with_fallback(prompt_text, images=None):
 
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
-            temperature=1.0,
+            temperature=0.85,
             safety_settings=safety_settings,
         )
 
         tried_gemini = set()
+        candidates = list(GEMINI_MODELS)
         need_discover = False
 
-        for model_name in GEMINI_MODELS:
+        for model_name in candidates:
             tried_gemini.add(model_name)
             try:
                 response = await asyncio.wait_for(
@@ -390,7 +394,7 @@ async def ask_ai_with_fallback(prompt_text, images=None):
                             {"role": "user", "content": prompt_text},
                         ],
                         model=g_model,
-                        temperature=1.0,
+                        temperature=0.85,
                         max_tokens=512,
                     ),
                     timeout=15.0,
@@ -423,7 +427,7 @@ async def ask_ai_with_fallback(prompt_text, images=None):
                                 {"role": "user", "content": prompt_text},
                             ],
                             model=g_model,
-                            temperature=1.0,
+                            temperature=0.85,
                             max_tokens=512,
                         ),
                         timeout=15.0,
