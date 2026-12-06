@@ -73,11 +73,11 @@ def _model_list(env_name, default):
 
 GEMINI_MODELS = _model_list(
     "GEMINI_MODELS",
-    ("gemini-2.5-flash", "gemini-2.5-flash-lite"),
+    ("gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.5-pro"),
 )
 GROQ_MODELS = _model_list(
     "GROQ_MODELS",
-    ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"),
+    ("openai/gpt-oss-120b", "openai/gpt-oss-20b"),
 )
 
 SYSTEM_PROMPT = """
@@ -261,8 +261,39 @@ def build_leaderboard_summary():
     return "\n".join(lines)
 
 
+async def _get_available_gemini_models():
+    try:
+        models = []
+        async for m in await client_ai.aio.models.list():
+            name = getattr(m, "name", "") or ""
+            if name.startswith("models/"):
+                name = name[7:]
+            methods = getattr(m, "supported_generation_methods", []) or []
+            if "generateContent" in methods and "flash" in name.lower():
+                models.append(name)
+        return models
+    except Exception as e:
+        log(f"ดึงรายชื่อโมเดล Gemini ไม่สำเร็จ: {e}")
+        return []
+
+
+async def _get_available_groq_models():
+    try:
+        resp = await client_groq.models.list()
+        return [
+            m.id
+            for m in getattr(resp, "data", [])
+            if getattr(m, "id", "")
+            and "whisper" not in m.id.lower()
+            and "tts" not in m.id.lower()
+        ]
+    except Exception as e:
+        log(f"ดึงรายชื่อโมเดล Groq ไม่สำเร็จ: {e}")
+        return []
+
+
 async def ask_ai_with_fallback(prompt_text, images=None):
-    last_error = "ไม่มี API Key"
+    errors = []
 
     # 1. ลองใช้ Google Gemini ก่อน
     if client_ai:
@@ -298,7 +329,11 @@ async def ask_ai_with_fallback(prompt_text, images=None):
             safety_settings=safety_settings,
         )
 
+        tried_gemini = set()
+        need_discover = False
+
         for model_name in GEMINI_MODELS:
+            tried_gemini.add(model_name)
             try:
                 response = await asyncio.wait_for(
                     client_ai.aio.models.generate_content(
@@ -311,15 +346,42 @@ async def ask_ai_with_fallback(prompt_text, images=None):
                 if response.text and response.text.strip():
                     log(f"ตอบด้วย Gemini {model_name}")
                     return response.text.strip(), None
-                last_error = f"Gemini ({model_name}) คืนค่าว่าง"
-                log(last_error)
+                errors.append(f"Gemini({model_name}): empty")
             except Exception as e:
-                last_error = f"Gemini ({model_name}) error: {e}"
-                log(last_error)
+                err_str = str(e)
+                errors.append(f"Gemini({model_name}): {err_str[:60]}")
+                log(f"Gemini ({model_name}) error: {e}")
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    need_discover = True
+
+        # ถ้าชื่อรุ่นที่ตั้งไว้โดน 404 ให้ดึงชื่อรุ่นที่ใช้งานได้จริงจากบัญชีมาลองทันที
+        if need_discover:
+            discovered = await _get_available_gemini_models()
+            for model_name in discovered:
+                if model_name in tried_gemini:
+                    continue
+                try:
+                    response = await asyncio.wait_for(
+                        client_ai.aio.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=config,
+                        ),
+                        timeout=20.0,
+                    )
+                    if response.text and response.text.strip():
+                        log(f"ตอบด้วย Gemini (auto-discovered) {model_name}")
+                        return response.text.strip(), None
+                except Exception as e:
+                    errors.append(f"Gemini({model_name}): {str(e)[:60]}")
 
     # 2. ระบบสำรอง: สลับไปใช้ Groq ทันทีถ้า Gemini พัง
     if client_groq:
+        tried_groq = set()
+        need_discover_groq = False
+
         for g_model in GROQ_MODELS:
+            tried_groq.add(g_model)
             try:
                 chat_completion = await asyncio.wait_for(
                     client_groq.chat.completions.create(
@@ -340,14 +402,45 @@ async def ask_ai_with_fallback(prompt_text, images=None):
                 if content and content.strip():
                     log(f"ตอบด้วย Groq {g_model}")
                     return content.strip(), None
-                last_error = f"Groq ({g_model}) คืนค่าว่าง"
-                log(last_error)
+                errors.append(f"Groq({g_model}): empty")
             except Exception as e:
-                last_error = f"Groq ({g_model}) failed: {e}"
-                log(last_error)
+                err_str = str(e)
+                errors.append(f"Groq({g_model}): {err_str[:60]}")
+                log(f"Groq {g_model} failed: {e}")
+                if "404" in err_str or "does not exist" in err_str:
+                    need_discover_groq = True
 
-    log(f"ตอบไม่ได้เลย สาเหตุล่าสุด: {last_error}")
-    return None, last_error
+        if need_discover_groq:
+            discovered_groq = await _get_available_groq_models()
+            for g_model in discovered_groq:
+                if g_model in tried_groq:
+                    continue
+                try:
+                    chat_completion = await asyncio.wait_for(
+                        client_groq.chat.completions.create(
+                            messages=[
+                                {"role": "system", "content": SYSTEM_PROMPT},
+                                {"role": "user", "content": prompt_text},
+                            ],
+                            model=g_model,
+                            temperature=1.0,
+                            max_tokens=512,
+                        ),
+                        timeout=15.0,
+                    )
+                    first_choice = next(iter(chat_completion.choices), None)
+                    content = (
+                        first_choice.message.content if first_choice else None
+                    )
+                    if content and content.strip():
+                        log(f"ตอบด้วย Groq (auto-discovered) {g_model}")
+                        return content.strip(), None
+                except Exception as e:
+                    errors.append(f"Groq({g_model}): {str(e)[:60]}")
+
+    summary_err = " | ".join(errors) if errors else "ไม่มี API Key"
+    log(f"ตอบไม่ได้เลย: {summary_err}")
+    return None, summary_err
 
 
 async def process_user_messages(channel, author):
@@ -428,8 +521,7 @@ async def process_user_messages(channel, author):
         reply_text, err_msg = await ask_ai_with_fallback(prompt_text, images=images)
 
         if not reply_text:
-            # แสดงสาเหตุสั้นๆ ในแชทเพื่อให้รู้ว่าพังเพราะอะไร (ลบส่วนวงเล็บออกได้เมื่อใช้งานจริง)
-            short_err = (err_msg or "")[:120]
+            short_err = (err_msg or "")[:180]
             await channel.send(f"สมองค้างแป๊บ ({short_err})")
             return
 
