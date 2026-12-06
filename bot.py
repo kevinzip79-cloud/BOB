@@ -60,6 +60,26 @@ PORT = get_int_env("PORT", 8080)
 client_ai = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 client_groq = AsyncGroq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
+
+def _model_list(env_name, default):
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return list(default)
+    models = [m.strip() for m in raw.split(",") if m.strip()]
+    return models or list(default)
+
+
+# รุ่นเก่าที่เคยใช้ถูกปิดไปแล้ว (Groq ปิด llama-3.x วันที่ 16 ส.ค. 2026, Gemini 2.5 flash ถูก deprecate)
+# ตั้งทับได้ด้วย env GEMINI_MODELS / GROQ_MODELS คั่นด้วยจุลภาค
+GEMINI_MODELS = _model_list(
+    "GEMINI_MODELS",
+    ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash"),
+)
+GROQ_MODELS = _model_list(
+    "GROQ_MODELS",
+    ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
+)
+
 SYSTEM_PROMPT = """
 มึงคือ "บ็อบ" (BOB) เพื่อนในกลุ่มดิสคอร์ดนี้ มึงนั่งไถมือถือพิมพ์แชทอยู่กับเพื่อน ไม่ใช่บอทผู้ช่วย ไม่ใช่แอดมิน นิสัยปากร้าย กวนส้นตีน ขี้เกียจพิมพ์ ชอบแซะ ชอบเล่นมุขใต้สะดือ 18+ แบบหน้าตาย แต่ถ้าเพื่อนมีปัญหาเรื่องเรียนหรืองานจริงๆ มึงช่วยเต็มที่แบบเพื่อนติวเพื่อน
 
@@ -244,7 +264,6 @@ def build_leaderboard_summary():
 async def ask_ai_with_fallback(prompt_text, images=None):
     # 1. ลองใช้ Google Gemini ก่อน (ปลดล็อก Safety Filter และรองรับการดูรูป)
     if client_ai:
-        gemini_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
         contents = [prompt_text]
         for data, mime_type in images or []:
             try:
@@ -271,54 +290,80 @@ async def ask_ai_with_fallback(prompt_text, images=None):
             ),
         ]
 
-        for model_name in gemini_models:
-            try:
-                response = await asyncio.wait_for(
-                    client_ai.aio.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=types.GenerateContentConfig(
-                            system_instruction=SYSTEM_PROMPT,
-                            temperature=1.15,
-                            top_p=0.95,
-                            safety_settings=safety_settings,
+        # รุ่นใหม่บางตัวตัด sampling parameter (temperature/top_p) ออก ถ้าตัวแรกโดน 400 ให้ลองแบบไม่ส่ง
+        gemini_configs = [
+            types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=1.15,
+                top_p=0.95,
+                safety_settings=safety_settings,
+            ),
+            types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                safety_settings=safety_settings,
+            ),
+        ]
+
+        for model_name in GEMINI_MODELS:
+            for config in gemini_configs:
+                try:
+                    response = await asyncio.wait_for(
+                        client_ai.aio.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=config,
                         ),
-                    ),
-                    timeout=25.0,
-                )
-                if response.text and response.text.strip():
-                    return response.text.strip()
-                log(f"Gemini ({model_name}) คืนค่าว่าง (อาจติด filter)")
-            except Exception as e:
-                log(f"Gemini ({model_name}) error: {e}")
+                        timeout=25.0,
+                    )
+                    if response.text and response.text.strip():
+                        return response.text.strip()
+                    log(f"Gemini ({model_name}) คืนค่าว่าง (อาจติด filter)")
+                    break
+                except Exception as e:
+                    log(f"Gemini ({model_name}) error: {e}")
 
     # 2. ระบบสำรอง: สลับไปใช้ Groq ทันทีถ้า Gemini พังหรือบล็อกคำหยาบ
     if client_groq:
-        groq_models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-        for g_model in groq_models:
-            try:
-                chat_completion = await asyncio.wait_for(
-                    client_groq.chat.completions.create(
-                        messages=[
-                            {"role": "system", "content": SYSTEM_PROMPT},
-                            {"role": "user", "content": prompt_text},
-                        ],
-                        model=g_model,
-                        temperature=1.15,
-                        max_tokens=1024,
-                        presence_penalty=0.6,
-                        frequency_penalty=0.5,
-                    ),
-                    timeout=15.0,
-                )
-                first_choice = next(iter(chat_completion.choices), None)
-                if first_choice and first_choice.message.content:
-                    log(f"ตอบด้วย Groq {g_model}")
-                    return first_choice.message.content.strip()
-            except Exception as e:
-                log(f"Groq {g_model} failed: {e}")
-                continue
+        # openai/gpt-oss ไม่รับ penalty บางตัว ลองแบบมี penalty ก่อนแล้วค่อยลองแบบพื้นฐาน
+        groq_extras = [
+            {"presence_penalty": 0.6, "frequency_penalty": 0.5},
+            {},
+        ]
+        for g_model in GROQ_MODELS:
+            for extras in groq_extras:
+                try:
+                    chat_completion = await asyncio.wait_for(
+                        client_groq.chat.completions.create(
+                            messages=[
+                                {"role": "system", "content": SYSTEM_PROMPT},
+                                {"role": "user", "content": prompt_text},
+                            ],
+                            model=g_model,
+                            temperature=1.15,
+                            max_tokens=1024,
+                            **extras,
+                        ),
+                        timeout=15.0,
+                    )
+                    first_choice = next(iter(chat_completion.choices), None)
+                    content = (
+                        first_choice.message.content if first_choice else None
+                    )
+                    if content and content.strip():
+                        log(f"ตอบด้วย Groq {g_model}")
+                        return content.strip()
+                    log(f"Groq {g_model} คืนค่าว่าง")
+                    break
+                except Exception as e:
+                    log(f"Groq {g_model} failed: {e}")
+                    continue
 
+    log(
+        "ตอบไม่ได้เลย: ทั้ง Gemini และ Groq ล้มเหลวทุกโมเดล "
+        f"(gemini={GEMINI_MODELS if client_ai else 'ไม่มี key'}, "
+        f"groq={GROQ_MODELS if client_groq else 'ไม่มี key'}) "
+        "ให้ดู log ด้านบนว่าค่ายไหนerror อะไร"
+    )
     return None
 
 async def process_user_messages(channel, author):
